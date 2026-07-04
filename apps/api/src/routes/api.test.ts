@@ -26,7 +26,10 @@ jest.mock('../client/Instagram', () => ({
 jest.mock('../services/actionLog', () => ({
   logAction: jest.fn().mockResolvedValue(undefined),
   getActionSummary: jest.fn().mockResolvedValue({}),
-  listActionLogs: jest.fn().mockResolvedValue([]),
+  listActionLogs: jest.fn().mockResolvedValue({
+    actions: [],
+    pagination: { total: 0, limit: 20, offset: 0, hasMore: false },
+  }),
 }));
 
 jest.mock('../services/metrics', () => ({
@@ -47,6 +50,7 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import apiRoutes from './api';
 import { signToken } from '../secret';
+import { listActionLogs } from '../services/actionLog';
 
 const app = express();
 app.use(express.json());
@@ -153,6 +157,71 @@ describe('API routes', () => {
       expect(res.status).toBe(200);
       expect(res.body.username).toBe('testuser');
       expect(res.body.account).toBe('default');
+    });
+
+    test('GET /api/actions/unified returns normalized IG and Twitter action logs', async () => {
+      (listActionLogs as jest.Mock).mockResolvedValueOnce({
+        actions: [
+          {
+            id: '1',
+            platform: 'instagram',
+            action: 'login',
+            account: 'default',
+            username: 'ig-user',
+            status: 'success',
+            createdAt: '2026-07-04T12:00:00.000Z',
+            details: { source: 'ig' },
+          },
+          {
+            id: '2',
+            platform: 'twitter',
+            action: 'post-tweet',
+            account: 'default',
+            username: 'x-user',
+            status: 'error',
+            error: 'rate limited',
+            createdAt: '2026-07-04T12:05:00.000Z',
+            details: { source: 'twitter' },
+          },
+        ],
+        pagination: { total: 2, limit: 5, offset: 1, hasMore: false },
+      });
+
+      const res = await request(app)
+        .get('/api/actions/unified?limit=5&offset=1')
+        .set('Cookie', `token=${token}`);
+
+      expect(res.status).toBe(200);
+      expect(listActionLogs).toHaveBeenCalledWith({ limit: 5, offset: 1, sort: 'desc' });
+      expect(res.body).toEqual({
+        actions: [
+          {
+            platform: 'instagram',
+            action: 'login',
+            timestamp: '2026-07-04T12:00:00.000Z',
+            status: 'success',
+            metadata: {
+              account: 'default',
+              username: 'ig-user',
+              error: undefined,
+              details: { source: 'ig' },
+            },
+          },
+          {
+            platform: 'twitter',
+            action: 'post-tweet',
+            timestamp: '2026-07-04T12:05:00.000Z',
+            status: 'error',
+            metadata: {
+              account: 'default',
+              username: 'x-user',
+              error: 'rate limited',
+              details: { source: 'twitter' },
+            },
+          },
+        ],
+        pagination: { total: 2, limit: 5, offset: 1, hasMore: false },
+      });
     });
   });
 });
